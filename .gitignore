@@ -2,3 +2,5 @@ node_modules/
 bin/
 tmp_downloads/
 .env
+cookies.txt
+*.cookies.txt

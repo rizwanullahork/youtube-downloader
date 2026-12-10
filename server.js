@@ -123,6 +123,69 @@ async function ensureYtDlp() {
   return ytDlpDownloadPromise;
 }
 
+let cachedCookiesValue = null;
+let cachedCookiesFile = null;
+
+/**
+ * Resolve optional YouTube cookies file for yt-dlp authentication on cloud hosts.
+ * Supports YT_COOKIES_PATH, YT_COOKIES (raw Netscape cookies.txt or base64), or local cookies.txt.
+ */
+function resolveCookiesFile() {
+  const envPath = process.env.YT_COOKIES_PATH && process.env.YT_COOKIES_PATH.trim();
+  if (envPath && fs.existsSync(envPath)) {
+    return envPath;
+  }
+
+  const rawEnv = process.env.YT_COOKIES && process.env.YT_COOKIES.trim();
+  if (rawEnv) {
+    const targetPath = path.join(os.tmpdir(), 'ytsave-yt-cookies.txt');
+    if (cachedCookiesValue === rawEnv && cachedCookiesFile && fs.existsSync(cachedCookiesFile)) {
+      return cachedCookiesFile;
+    }
+
+    let content = rawEnv;
+    const looksLikeNetscape =
+      content.includes('\t') ||
+      content.includes('\n') ||
+      content.startsWith('# Netscape') ||
+      content.startsWith('# HTTP Cookie');
+
+    if (!looksLikeNetscape) {
+      try {
+        const decoded = Buffer.from(content, 'base64').toString('utf8');
+        if (decoded.includes('\t') || decoded.includes('youtube.com')) {
+          content = decoded;
+        }
+      } catch {
+        // Keep raw value if not valid base64
+      }
+    }
+
+    // Normalize escaped \n if pasted as a single-line string in env vars
+    if (!content.includes('\n') && content.includes('\\n')) {
+      content = content.replace(/\\n/g, '\n');
+    }
+    content = content.replace(/\r\n/g, '\n');
+
+    fs.writeFileSync(targetPath, content, { encoding: 'utf8', mode: 0o600 });
+    cachedCookiesValue = rawEnv;
+    cachedCookiesFile = targetPath;
+    return targetPath;
+  }
+
+  const localCookies = path.join(__dirname, 'cookies.txt');
+  if (fs.existsSync(localCookies)) {
+    return localCookies;
+  }
+
+  return null;
+}
+
+function getYtDlpAuthArgs() {
+  const cookiesFile = resolveCookiesFile();
+  return cookiesFile ? ['--cookies', cookiesFile] : [];
+}
+
 function runYtDlpJson(url) {
   return new Promise(async (resolve, reject) => {
     try {
@@ -132,6 +195,7 @@ function runYtDlpJson(url) {
         '--no-warnings',
         '--no-playlist',
         '--skip-download',
+        ...getYtDlpAuthArgs(),
         url,
       ];
       const child = spawn(bin, args, { windowsHide: true });
@@ -423,6 +487,7 @@ app.get('/api/health', (req, res) => {
     ok: true,
     ytDlpExists: fs.existsSync(YT_DLP_BIN),
     ffmpegExists: Boolean(ffmpegPath && fs.existsSync(ffmpegPath)),
+    cookiesConfigured: Boolean(resolveCookiesFile()),
   });
 });
 
@@ -535,7 +600,14 @@ app.post('/api/download/start', async (req, res) => {
   try {
     const bin = await ensureYtDlp();
     const outTemplate = path.join(jobDir, `${safeTitle}.%(ext)s`);
-    const args = ['--newline', '--no-warnings', '--no-playlist', '--ffmpeg-location', ffmpegPath];
+    const args = [
+      '--newline',
+      '--no-warnings',
+      '--no-playlist',
+      '--ffmpeg-location',
+      ffmpegPath,
+      ...getYtDlpAuthArgs(),
+    ];
 
     if (type === 'video') {
       const h = Number(height) || 1080;
