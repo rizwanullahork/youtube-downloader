@@ -76,3 +76,16 @@ Youtube_downloader/
 - `GET /api/download/progress/:jobId` — SSE stream reporting job `status`, `progress`, `stage`, and errors.
 - `GET /api/download/file/:jobId` — Downloads the completed output file.
 - `GET /api/thumbnail` — Downloads a YouTube thumbnail image (`i.ytimg.com`) as a `.jpg` attachment.
+
+## Deployment
+
+### Vercel
+This repository includes `vercel.json` and `api/index.js` for Vercel deployment, and `server.js` automatically uses `os.tmpdir()` when running under `VERCEL`.
+
+> **Important Vercel Limitations**:
+> - Vercel Serverless Functions have a **4.5 MB response payload limit**, a **read-only filesystem** outside `/tmp`, and **do not persist background processes/in-memory `jobs` across invocations**.
+> - Because of this, large video/MP3 downloads (>4.5 MB), multi-step SSE progress jobs, and FFmpeg merges may fail on Vercel's serverless runtime. Also, YouTube frequently rate-limits/bot-checks cloud datacenter IPs.
+
+### Recommended Hosting (Full Video & Audio Downloads)
+For full 1080p/2K/4K FFmpeg merging, SSE progress tracking, and large file downloads without serverless limits, deploy as a standard Node.js Web Service on **Render**, **Railway**, **Fly.io**, or a **VPS** (`npm install` + `npm start`).
+

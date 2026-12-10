@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const https = require('https');
@@ -9,10 +10,17 @@ const ffmpegPath = require('ffmpeg-static');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const IS_VERCEL = Boolean(process.env.VERCEL);
 
-const BIN_DIR = path.join(__dirname, 'bin');
-const TMP_DIR = path.join(__dirname, 'tmp_downloads');
-const YT_DLP_BIN = path.join(BIN_DIR, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+const BIN_DIR = IS_VERCEL ? path.join(os.tmpdir(), 'ytsave-bin') : path.join(__dirname, 'bin');
+const TMP_DIR = IS_VERCEL ? path.join(os.tmpdir(), 'ytsave-tmp') : path.join(__dirname, 'tmp_downloads');
+const YT_DLP_ASSET =
+  process.platform === 'win32'
+    ? 'yt-dlp.exe'
+    : process.platform === 'darwin'
+    ? 'yt-dlp_macos'
+    : 'yt-dlp_linux';
+const YT_DLP_BIN = path.join(BIN_DIR, YT_DLP_ASSET);
 
 fs.mkdirSync(BIN_DIR, { recursive: true });
 fs.mkdirSync(TMP_DIR, { recursive: true });
@@ -100,9 +108,8 @@ async function ensureYtDlp() {
     return YT_DLP_BIN;
   }
   if (!ytDlpDownloadPromise) {
-    const assetName = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
-    const releaseUrl = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${assetName}`;
-    console.log(`[setup] Downloading ${assetName} from GitHub...`);
+    const releaseUrl = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${YT_DLP_ASSET}`;
+    console.log(`[setup] Downloading ${YT_DLP_ASSET} from GitHub...`);
     ytDlpDownloadPromise = downloadBinary(releaseUrl, YT_DLP_BIN)
       .then((p) => {
         console.log(`[setup] yt-dlp ready at ${p}`);
@@ -721,7 +728,7 @@ app.get('/api/thumbnail', (req, res) => {
 });
 
 // Cleanup stale temp folders every 15 minutes
-setInterval(() => {
+const cleanupTimer = setInterval(() => {
   const cutoff = Date.now() - 30 * 60 * 1000;
   for (const [id, job] of jobs.entries()) {
     if (job.createdAt < cutoff) {
@@ -730,10 +737,15 @@ setInterval(() => {
     }
   }
 }, 15 * 60 * 1000);
+if (cleanupTimer.unref) cleanupTimer.unref();
 
-app.listen(PORT, () => {
-  console.log(`YTSave Downloader running at http://localhost:${PORT}`);
-  ensureYtDlp().catch((err) => {
-    console.warn('[setup] yt-dlp pre-fetch deferred:', err.message);
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`YTSave Downloader running at http://localhost:${PORT}`);
+    ensureYtDlp().catch((err) => {
+      console.warn('[setup] yt-dlp pre-fetch deferred:', err.message);
+    });
   });
-});
+}
+
+module.exports = app;
